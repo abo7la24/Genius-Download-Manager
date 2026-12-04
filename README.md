@@ -6,6 +6,8 @@ A download manager for Windows: several connections per file, pause and resume t
 
 > [العربية في آخر الصفحة](#بالعربية).
 
+**Website:** <https://abo7la24.github.io/Genius-Download-Manager/>
+
 ## Download
 
 ### [⬇ Download GDM 0.1.2 for Windows](https://github.com/abo7la24/Genius-Download-Manager/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
@@ -76,6 +78,7 @@ Builds are not bit-for-bit reproducible, so your installer will not have the sam
 
 - `app/`: the program, its browser add-on, tests and scripts.
 - `screenshots/`: the pictures on this page.
+- `index.html`: the website.
 - `latest.json`: what the updater reads. The installer itself is on the [Releases page](https://github.com/abo7la24/Genius-Download-Manager/releases).
 
 ## Third-party software
