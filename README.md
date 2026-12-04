@@ -8,9 +8,9 @@ A download manager for Windows: several connections per file, pause and resume t
 
 ## Download
 
-### [⬇ Download GDM 0.1.2 for Windows](https://github.com/abo7la24/gdm-releases/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
+### [⬇ Download GDM 0.1.2 for Windows](https://github.com/abo7la24/Genius-Download-Manager/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
 
-Windows 10 or 11, 64-bit, about 71 MB. All versions are on the [Releases page](https://github.com/abo7la24/gdm-releases/releases).
+Windows 10 or 11, 64-bit, about 71 MB. All versions are on the [Releases page](https://github.com/abo7la24/Genius-Download-Manager/releases).
 
 1. Run the downloaded file. If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (see below).
 2. To catch downloads from your browser, press **Add to browser** in GDM and follow the steps.
@@ -38,7 +38,7 @@ The result must equal the `sha256` in `latest.json`. The program itself checks t
 | --- | --- | --- |
 | Downloads the links you give it (or that your browser add-on sends) | the address you chose, nothing else | `app/main/engine.cjs` |
 | Listens on `127.0.0.1:17689` for the browser add-on | this computer only; needs a secret token; refuses web pages; a new add-on needs your approval (GDM's own add-on is recognised by its fixed id) | `app/main/bridge.cjs`, `app/main/trust.cjs` |
-| Looks for updates | `https://raw.githubusercontent.com/abo7la24/gdm-releases/main/latest.json`, every day; downloads the installer, checks its SHA-256, installs when you close the program | `app/main/updater.cjs` |
+| Looks for updates | `https://raw.githubusercontent.com/abo7la24/Genius-Download-Manager/main/latest.json`, every day (version 0.1.2 still asks under the old name, `gdm-releases`, which GitHub forwards here); downloads the installer, checks its SHA-256, installs when you close the program | `app/main/updater.cjs` |
 | Fetches the video helper (yt-dlp), the conversion helper (ffmpeg, about 200 MB) and, for YouTube, Deno (it runs the site's JavaScript for yt-dlp), only when a video first needs them; afterwards keeps them current (yt-dlp daily, the others monthly) | the official release pages on github.com/yt-dlp and github.com/denoland; each file is checked against the checksum published with the release and thrown away if it differs | `app/main/tools.cjs`, `app/main/media.cjs` |
 | Stores its settings and download list | `%APPDATA%\gdm` (a JSON file) and your downloads folder | `app/main/store.cjs` |
 
@@ -76,7 +76,7 @@ Builds are not bit-for-bit reproducible, so your installer will not have the sam
 
 - `app/`: the program, its browser add-on, tests and scripts.
 - `screenshots/`: the pictures on this page.
-- `latest.json`: what the updater reads. The installer itself is on the [Releases page](https://github.com/abo7la24/gdm-releases/releases).
+- `latest.json`: what the updater reads. The installer itself is on the [Releases page](https://github.com/abo7la24/Genius-Download-Manager/releases).
 
 ## Third-party software
 
@@ -90,7 +90,7 @@ Open an issue on this repository. Please do not post a working exploit; describe
 
 ## بالعربية
 
-### [⬇ تنزيل GDM 0.1.2 لويندوز](https://github.com/abo7la24/gdm-releases/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
+### [⬇ تنزيل GDM 0.1.2 لويندوز](https://github.com/abo7la24/Genius-Download-Manager/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
 
 **GDM (Genius Download Manager)** مدير تنزيل لويندوز: عدة اتصالات للملف الواحد، وإيقاف مؤقت واستئناف يصمد بعد إعادة التشغيل، وإضافة لمتصفحات Chrome وEdge وBrave وFirefox، وتنزيل الفيديو أو الصوت من صفحات الويب بأي جودة، وتحديث تلقائي، وبثلاث لغات: العربية والإنجليزية والفرنسية.
 
