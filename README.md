@@ -4,11 +4,17 @@ A download manager for Windows: several connections per file, pause and resume t
 
 **This repository is public on purpose: you can read every line of the program before you run it.** Nothing here asks you to trust a promise, so below is exactly what the program does on your computer and how to check each claim.
 
-> العربية في آخر الصفحة.
+> [العربية في آخر الصفحة](#بالعربية).
 
 ## Download
 
-Latest installer: [`GDM-Setup-0.1.2.exe`](GDM-Setup-0.1.2.exe) (its published SHA-256 is in [`latest.json`](latest.json)).
+### [⬇ Download GDM 0.1.2 for Windows](https://github.com/abo7la24/gdm-releases/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
+
+Windows 10 or 11, 64-bit, about 71 MB. All versions are on the [Releases page](https://github.com/abo7la24/gdm-releases/releases).
+
+1. Run the downloaded file. If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (see below).
+2. To catch downloads from your browser, press **Add to browser** in GDM and follow the steps.
+3. The first video you download also fetches the helpers it needs (about 270 MB, once).
 
 The installer is **not code-signed**, so Windows SmartScreen will say "unknown publisher". That is expected until a signing certificate is bought. Before you run it, check that your copy is the one published here (PowerShell):
 
@@ -17,6 +23,14 @@ The installer is **not code-signed**, so Windows SmartScreen will say "unknown p
 ```
 
 The result must equal the `sha256` in `latest.json`. The program itself checks the same value before it installs any update.
+
+## Screenshots
+
+![The main window](screenshots/main.png)
+
+| Dark theme | العربية |
+| --- | --- |
+| ![Dark theme](screenshots/dark.png) | ![Arabic interface](screenshots/arabic.png) |
 
 ## What the program does on your computer
 
@@ -61,8 +75,8 @@ Builds are not bit-for-bit reproducible, so your installer will not have the sam
 ## Folders
 
 - `app/`: the program, its browser add-on, tests and scripts.
-- `docs/`: architecture, test plan, build notes and design tokens.
-- `latest.json` and the installer: what the updater reads.
+- `screenshots/`: the pictures on this page.
+- `latest.json`: what the updater reads. The installer itself is on the [Releases page](https://github.com/abo7la24/gdm-releases/releases).
 
 ## Third-party software
 
@@ -75,6 +89,8 @@ Open an issue on this repository. Please do not post a working exploit; describe
 ---
 
 ## بالعربية
+
+### [⬇ تنزيل GDM 0.1.2 لويندوز](https://github.com/abo7la24/gdm-releases/releases/download/v0.1.2/GDM-Setup-0.1.2.exe)
 
 **GDM (Genius Download Manager)** مدير تنزيل لويندوز: عدة اتصالات للملف الواحد، وإيقاف مؤقت واستئناف يصمد بعد إعادة التشغيل، وإضافة لمتصفحات Chrome وEdge وBrave وFirefox، وتنزيل الفيديو أو الصوت من صفحات الويب بأي جودة، وتحديث تلقائي، وبثلاث لغات: العربية والإنجليزية والفرنسية.
 

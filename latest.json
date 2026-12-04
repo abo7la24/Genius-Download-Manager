@@ -1,6 +1,6 @@
 {
   "version": "0.1.2",
-  "url": "https://raw.githubusercontent.com/abo7la24/gdm-releases/main/GDM-Setup-0.1.2.exe",
+  "url": "https://github.com/abo7la24/gdm-releases/releases/download/v0.1.2/GDM-Setup-0.1.2.exe",
   "sha256": "c303c8a6abd75f633e8d68434f04eede1a6da4403407ece87440f8be0fb57800",
   "notes": {
     "en": "Classic layout with categories, queues and scheduler, many links at once, proxy and site rules. Video downloads fixed; windows fit their content.",
