@@ -1,6 +1,6 @@
 // Prepares a release for the automatic updater: copies the built installer to release/update/ and writes latest.json next to it.
-// Upload both files to any web address (GitHub Releases, your own server...). Then put the address of latest.json in
-// package.json ("gdmUpdateUrl") before building, or in GDM: Settings, Updates.
+// "npm run release" runs this for you; see publish.ps1 for publishing. GDM reads latest.json from the address
+// in package.json ("gdmUpdateUrl"), or the one set in Settings, Updates.
 //
 //   npm run dist
 //   node scripts/make-update.mjs --base https://example.com/gdm/ --en "Faster downloads" --fr "Téléchargements plus rapides" --ar "تنزيلات أسرع"
