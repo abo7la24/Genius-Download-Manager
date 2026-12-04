@@ -2,8 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const CHANNELS = new Set([
   'downloads:add', 'downloads:list', 'downloads:pause', 'downloads:resume', 'downloads:cancel',
+  'queue:add', 'queue:remove', 'queue:start', 'queue:stop',
   'downloads:retry', 'downloads:remove', 'downloads:openFile', 'downloads:openFolder',
-  'settings:get', 'settings:set', 'dialog:pickFolder',
+  'settings:get', 'settings:set', 'dialog:pickFolder', 'window:fitDialog',
   'browser:info', 'browser:open', 'browser:copyPath', 'browser:showFolder',
   'media:open', 'media:tools', 'media:update', 'update:state', 'update:check', 'update:install',
 ])

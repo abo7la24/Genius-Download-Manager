@@ -135,7 +135,7 @@ function Prompt() {
               </select>
             )}
           </div>
-          {needsHelper && <p className="muted" style={{ margin: 0 }}>{t('This choice needs a conversion helper (about 100 MB). It is downloaded once, automatically.')}</p>}
+          {needsHelper && <p className="muted" style={{ margin: 0 }}>{t('This choice needs a conversion helper (about 200 MB). It is downloaded once, automatically.')}</p>}
         </>
       )}
 

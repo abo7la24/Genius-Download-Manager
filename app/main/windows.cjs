@@ -185,7 +185,7 @@ function registerWindowIpc() {
   // The prompt and progress windows ask to be exactly as tall as their content (no empty gap, no scrollbar).
   ipcMain.handle('window:fit', (e, h) => {
     const w = BrowserWindow.fromWebContents(e.sender)
-    if (!w || w.isDestroyed() || reviews.get(e.sender.id) === undefined && !progressFor(e)) return
+    if (!w || w.isDestroyed() || (reviews.get(e.sender.id) === undefined && !progressFor(e))) return
     if (Number.isFinite(h)) { const [cw] = w.getContentSize(); w.setContentSize(cw, Math.min(760, Math.max(200, Math.ceil(h)))) }
   })
   // Hovering the notice keeps it on screen.

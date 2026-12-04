@@ -162,3 +162,21 @@ describe('engine', () => {
     await expect(m.add('http://127.0.0.1:1/x')).rejects.toBeTruthy()
   })
 })
+
+describe('file categories and their folders', () => {
+  const { categoryOf, folderFor } = createRequire(import.meta.url)('../main/engine.cjs')
+  const dir = path.resolve('dl')
+  const on = { sort_folders: true, download_dir: dir }
+  it('sorts by the file ending, whatever its case', () => {
+    expect(categoryOf('A.ZIP')).toBe('compressed')
+    expect(categoryOf('song.mp3')).toBe('music')
+    expect(categoryOf('setup.exe')).toBe('programs')
+    expect(categoryOf('noending')).toBe('other')
+  })
+  it('only sorts the usual download folder, and only when asked', () => {
+    expect(folderFor(dir, 'a.mp4', on)).toBe(path.join(dir, 'Video'))
+    expect(folderFor(dir, 'a.bin', on)).toBe(dir)
+    expect(folderFor(path.resolve('elsewhere'), 'a.mp4', on)).toBe(path.resolve('elsewhere'))
+    expect(folderFor(dir, 'a.mp4', { ...on, sort_folders: false })).toBe(dir)
+  })
+})

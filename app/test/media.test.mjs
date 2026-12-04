@@ -8,7 +8,7 @@ import zlib from 'node:zlib'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { buildDownloadArgs, parseProgress, parseDestination, friendlyMediaError, probeMedia } = require('../main/media.cjs')
-const { Tools } = require('../main/tools.cjs')
+const { Tools, isYoutube } = require('../main/tools.cjs')
 const { Manager } = require('../main/engine.cjs')
 const { Store } = require('../main/store.cjs')
 
@@ -240,7 +240,45 @@ describe('getting the helper programs (checked against the published checksum)',
     await expect(tools.ensureYtdlp()).rejects.toThrow('verify')
     expect(fs.existsSync(tools.ytdlpFile())).toBe(false)
   })
-  it('unpacks only ffmpeg from the zip', async () => {
+  it('carries on a cut or silent download from where it stopped, and starts over if the release changed meanwhile', async () => {
+    const exe = crypto.randomBytes(200000)
+    const sums = Buffer.from(`${sha(exe)}  yt-dlp.exe\n`)
+    let mode = 'cut'
+    const ranges = []
+    const flaky = http.createServer((req, res) => {
+      if (req.url.endsWith('SHA2-256SUMS')) return res.end(sums)
+      const from = Number(/bytes=(\d+)-/.exec(req.headers.range || '')?.[1] ?? 0)
+      ranges.push(from)
+      if (from >= exe.length) { res.writeHead(416, { 'Content-Range': `bytes */${exe.length}` }); return res.end() }
+      const body = exe.subarray(from)
+      res.writeHead(from ? 206 : 200, { 'Content-Length': body.length, ...(from && { 'Content-Range': `bytes ${from}-${exe.length - 1}/${exe.length}` }) })
+      if (mode === 'ok') return res.end(body)
+      res.write(body.subarray(0, 50000), () => { if (mode === 'cut') setTimeout(() => res.destroy(), 50) })
+    })
+    await new Promise((r) => flaky.listen(0, '127.0.0.1', r))
+    const tools = new Tools({ dir: fs.mkdtempSync(path.join(tmp, 'r-')), base: `http://127.0.0.1:${flaky.address().port}`, script: '' })
+    tools.idleMs = 300
+    const part = path.join(tools.dir, 'yt-dlp.exe.download')
+    const install = async () => { fs.rmSync(tools.ytdlpFile(), { force: true }); ranges.length = 0; await tools.ensureYtdlp(); expect(fs.readFileSync(tools.ytdlpFile()).equals(exe)).toBe(true) }
+    await expect(tools.ensureYtdlp()).rejects.toThrow('Could not download') // the connection drops
+    expect(fs.statSync(part).size).toBe(50000)
+    mode = 'stall'
+    await expect(tools.ensureYtdlp()).rejects.toThrow('Could not download') // the server goes silent
+    expect(fs.statSync(part).size).toBe(100000)
+    mode = 'ok'
+    await install()
+    expect(ranges).toEqual([100000])
+    fs.writeFileSync(part, exe) // everything had arrived already
+    await install()
+    expect(ranges).toEqual([exe.length])
+    fs.writeFileSync(part, crypto.randomBytes(1000)) // left over from an older release
+    await install()
+    expect(ranges).toEqual([1000, 0])
+    flaky.closeAllConnections()
+    flaky.close()
+  })
+  // a small zip (stored, no compression)
+  const makeZip = (entries) => {
     // a small zip (stored, no compression) with ffmpeg.exe and another file inside a folder
     const entry = (name, data) => {
       const n = Buffer.from(name)
@@ -248,7 +286,7 @@ describe('getting the helper programs (checked against the published checksum)',
       h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26)
       return { local: Buffer.concat([h, n, data]), name: n, data }
     }
-    const files = [entry('ffmpeg-x/bin/ffmpeg.exe', Buffer.from('FFMPEG-BINARY')), entry('ffmpeg-x/bin/ffprobe.exe', Buffer.from('PROBE')), entry('ffmpeg-x/LICENSE.txt', Buffer.from('lic'))]
+    const files = entries.map(([name, text]) => entry(name, Buffer.from(text)))
     let offset = 0
     const central = files.map((f) => {
       const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6)
@@ -258,13 +296,49 @@ describe('getting the helper programs (checked against the published checksum)',
     })
     const dir = Buffer.concat(central)
     const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16)
-    const zip = Buffer.concat([...files.map((f) => f.local), dir, end])
+    return Buffer.concat([...files.map((f) => f.local), dir, end])
+  }
+  it('unpacks only ffmpeg from the zip', async () => {
+    const zip = makeZip([['ffmpeg-x/bin/ffmpeg.exe', 'FFMPEG-BINARY'], ['ffmpeg-x/bin/ffprobe.exe', 'PROBE'], ['ffmpeg-x/LICENSE.txt', 'lic']])
     const fp = '/yt-dlp/FFmpeg-Builds/releases/latest/download/'
-    serve = { [fp + 'ffmpeg-master-latest-win64-lgpl.zip']: zip, [fp + 'checksums.sha256']: Buffer.from(`${sha(zip)}  ffmpeg-master-latest-win64-lgpl.zip\n`) }
+    serve = { [fp + 'ffmpeg-master-latest-win64-gpl.zip']: zip, [fp + 'checksums.sha256']: Buffer.from(`${sha(zip)}  ffmpeg-master-latest-win64-gpl.zip\n`) }
     const tools = new Tools({ dir: fs.mkdtempSync(path.join(tmp, 't-')), base, script: '' })
     await tools.ensureFfmpeg()
     expect(fs.readFileSync(tools.ffmpegPath(), 'utf8')).toBe('FFMPEG-BINARY')
     expect(fs.readdirSync(tools.dir).sort()).toEqual(['ffmpeg.exe', 'ffmpeg.json']) // nothing else kept, and a note of which build it is
     expect(JSON.parse(fs.readFileSync(path.join(tools.dir, 'ffmpeg.json'), 'utf8')).zipSha).toBe(sha(zip))
+  })
+  it('installs Deno, checked against the sum file in the form Windows writes it, and updates it', async () => {
+    const dp = '/denoland/deno/releases/latest/download/'
+    const asset = 'deno-x86_64-pc-windows-msvc.zip'
+    const publish = (text) => {
+      const zip = makeZip([['deno.exe', text]])
+      serve = { [dp + asset]: zip, [dp + asset + '.sha256sum']: Buffer.from(`\r\nAlgorithm : SHA256\r\nHash      : ${sha(zip).toUpperCase()}\r\nPath      : C:\\a\\deno\\${asset}\r\n`) }
+    }
+    publish('DENO-1')
+    const tools = new Tools({ dir: fs.mkdtempSync(path.join(tmp, 'd-')), base, script: '' })
+    await tools.ensureDeno()
+    expect(fs.readFileSync(tools.denoPath(), 'utf8')).toBe('DENO-1')
+    expect((await tools.updateHelpers()).deno).toBe('current')
+    publish('DENO-2')
+    expect((await tools.updateHelpers()).deno).toBe('updated')
+    expect(fs.readFileSync(tools.denoPath(), 'utf8')).toBe('DENO-2')
+  })
+  it('knows a YouTube address from one that only looks like it, and hands Deno to yt-dlp', () => {
+    for (const u of ['https://www.youtube.com/watch?v=a', 'https://youtu.be/a', 'https://music.youtube.com/x']) expect(isYoutube(u), u).toBe(true)
+    for (const u of ['https://notyoutube.com/a', 'https://youtube.com.example.org/', 'nonsense']) expect(isYoutube(u), u).toBe(false)
+    const args = buildDownloadArgs({ url: 'https://youtu.be/a', media: { kind: 'video' }, outDir: '.', baseName: 'a', denoPath: 'C:\\t\\deno.exe' })
+    expect(args[args.indexOf('--js-runtimes') + 1]).toBe('deno:C:\\t\\deno.exe')
+  })
+})
+
+describe('looking at a channel or a list', () => {
+  it('asks only for the first entry, and says it is a list', async () => {
+    // the stand-in answers like yt-dlp only when told not to read every video of the list
+    const script = path.join(tmp, 'list.cjs')
+    fs.writeFileSync(script, `const a = process.argv
+if (!a.includes('--flat-playlist') || a[a.indexOf('--playlist-items') + 1] !== '1') process.exit(1)
+console.log(JSON.stringify({ _type: 'playlist', entries: [{}] }))`)
+    await expect(probeMedia(new Tools({ dir: tmp, script }), 'https://www.youtube.com/@someone/videos')).rejects.toThrow('This page is a list of videos')
   })
 })

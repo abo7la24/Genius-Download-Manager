@@ -19,7 +19,7 @@ test.beforeAll(async () => {
     const start = m ? Number(m[1]) : 0
     const end = m && m[2] ? Number(m[2]) : SIZE - 1
     res.writeHead(m ? 206 : 200, {
-      'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="movie.bin"',
+      'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${req.url === '/long.bin' ? 'long name '.repeat(12) : 'movie'}.bin"`,
       'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
       ...(m && { 'Content-Range': `bytes ${start}-${end}/${SIZE}` }),
     })
@@ -74,10 +74,10 @@ const windowWith = async (part, timeout = 20000) => {
 const press = (page, name) => page.getByRole('button', { name, exact: true }).click().catch((e) => { if (!page.isClosed()) throw e })
 const mainWindows = () => app.windows().filter((w) => w.url().includes('index.html') && !w.isClosed())
 
-async function startFromBrowser() {
+async function startFromBrowser(href = '/movie.bin') {
   const page = await ctx.newPage()
   await page.goto(base + '/page')
-  await page.evaluate(() => { const a = document.createElement('a'); a.href = '/movie.bin'; a.download = ''; a.click() })
+  await page.evaluate((h) => { const a = document.createElement('a'); a.href = h; a.download = ''; a.click() }, href)
   await press(await windowWith('prompt.html'), 'Download')
   return windowWith('progress.html')
 }
@@ -94,6 +94,15 @@ test('P1 a download from the browser opens a progress window, not the main windo
   await expect(pw.getByText(path.join(out, 'movie.bin'))).toBeVisible()
   expect(mainWindows()).toHaveLength(0) // the main window stayed away
   await expect(pw.getByRole('progressbar')).toHaveAttribute('aria-valuenow', /^\d+$/)
+  // the whole window is visible: it is as tall as its content, nothing to scroll
+  await expect.poll(() => pw.evaluate(() => document.querySelector('.win').offsetHeight - innerHeight)).toBeLessThanOrEqual(1)
+})
+
+test('P1b a very long file name is cut short instead of widening the window', async () => {
+  await boot()
+  const pw = await startFromBrowser('/long.bin')
+  await expect(pw.getByRole('heading', { name: /long name/ })).toBeVisible()
+  await expect.poll(() => pw.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 })
 
 test('P2 the numbers and the bar move smoothly', async () => {

@@ -47,7 +47,7 @@ test('packaged app: a link opens the new-download window, and finishing opens th
     expect((await sent).ok).toBe(true)
     const toast = await find('toast.html')
     await expect(toast.getByRole('heading', { name: 'Download finished' })).toBeVisible()
-    expect(fs.readFileSync(path.join(out, 'tiny.txt'), 'utf8')).toBe('hello')
+    expect(fs.readFileSync(path.join(out, 'Documents', 'tiny.txt'), 'utf8')).toBe('hello')
   } finally {
     const p = app.process()
     await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {})

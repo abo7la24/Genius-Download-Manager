@@ -22,7 +22,7 @@ export function BrowserSetup({ onClose }: { onClose: () => void }) {
     return () => { on = false; clearInterval(timer) }
   }, [])
 
-  if (!info) return <Modal label={t('Add to your browser')} onClose={onClose}><p>{t('Loading…')}</p></Modal>
+  if (!info) return <Modal wide label={t('Add to your browser')} onClose={onClose}><p>{t('Loading…')}</p></Modal>
 
   const chromium = info.browsers.filter((b) => b.id !== 'firefox')
   const firefox = info.browsers.find((b) => b.id === 'firefox')
@@ -35,7 +35,7 @@ export function BrowserSetup({ onClose }: { onClose: () => void }) {
   const list = { margin: 0, paddingInlineStart: 20, display: 'grid', gap: 'var(--space-3)' } as const
 
   return (
-    <Modal label={t('Add to your browser')} onClose={onClose}>
+    <Modal wide key="loaded" label={t('Add to your browser')} onClose={onClose}>
       <h2>{t('Add GDM to your browser')}</h2>
       <div className="tabs" role="tablist" aria-label={t('Browser')}>
         <button role="tab" aria-selected={family === 'chromium'} onClick={() => setTab('chromium')}>{t('Chrome, Edge, Brave, Opera')}</button>

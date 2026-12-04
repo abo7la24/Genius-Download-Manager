@@ -197,16 +197,16 @@ describe('keeping the download helpers current', () => {
   })
   it('does not install a helper that was never installed (updates only keep existing ones current)', async () => {
     const t = tools()
-    routes = { [ytPath + 'SHA2-256SUMS']: `${sha(newExe)}  yt-dlp.exe\n`, [ffPath + 'checksums.sha256']: `${'a'.repeat(64)}  ffmpeg-master-latest-win64-lgpl.zip\n` }
-    expect(await t.updateHelpers()).toEqual({ ytdlp: 'missing', ffmpeg: 'missing' })
+    routes = { [ytPath + 'SHA2-256SUMS']: `${sha(newExe)}  yt-dlp.exe\n`, [ffPath + 'checksums.sha256']: `${'a'.repeat(64)}  ffmpeg-master-latest-win64-gpl.zip\n` }
+    expect(await t.updateHelpers()).toEqual({ ytdlp: 'missing', ffmpeg: 'missing', deno: 'missing' })
   })
   it('recognises the conversion helper as current by the build it was unpacked from', async () => {
     const t = tools()
     fs.writeFileSync(t.ffmpegFile(), 'ffmpeg')
     fs.writeFileSync(path.join(t.dir, 'ffmpeg.json'), JSON.stringify({ zipSha: 'b'.repeat(64) }))
-    routes = { [ffPath + 'checksums.sha256']: `${'b'.repeat(64)}  ffmpeg-master-latest-win64-lgpl.zip\n` }
+    routes = { [ffPath + 'checksums.sha256']: `${'b'.repeat(64)}  ffmpeg-master-latest-win64-gpl.zip\n` }
     expect((await t.updateHelpers()).ffmpeg).toBe('current')
-    routes = { [ffPath + 'checksums.sha256']: `${'c'.repeat(64)}  ffmpeg-master-latest-win64-lgpl.zip\n` }
+    routes = { [ffPath + 'checksums.sha256']: `${'c'.repeat(64)}  ffmpeg-master-latest-win64-gpl.zip\n` }
     expect((await t.updateHelpers({ busy: true })).ffmpeg).toBe('busy') // newer build exists, left for later
     expect(fs.existsSync(t.ffmpegFile())).toBe(true)
   })

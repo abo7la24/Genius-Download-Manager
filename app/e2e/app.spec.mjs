@@ -192,3 +192,70 @@ test('F01-E4 restart keeps a paused download in the list', async () => {
   errors = []
   await expect(win.getByRole('row', { name: /big\.bin/ })).toContainText('Paused')
 })
+
+test('M1 menus work from the keyboard, and View hides the categories', async () => {
+  const view = win.getByRole('menuitem', { name: 'View' })
+  await view.focus()
+  await win.keyboard.press('ArrowDown')
+  const item = win.getByRole('menuitemcheckbox', { name: /Show categories/ })
+  await expect(item).toBeFocused()
+  await win.keyboard.press('Escape')
+  await expect(view).toBeFocused()
+  await view.click()
+  await item.click()
+  await expect(win.locator('.sidebar')).toHaveCount(0)
+  await view.click()
+  await item.click()
+  await expect(win.locator('.sidebar')).toBeVisible()
+})
+
+test('M2 a category shows only its own kind of file', async () => {
+  await add('/ok.bin', { name: 'song.mp3' })
+  await expect(win.getByRole('row', { name: /song\.mp3/ })).toBeVisible()
+  await win.getByRole('button', { name: /^Video\s*0$/ }).click()
+  await expect(win.getByRole('row', { name: /song\.mp3/ })).toHaveCount(0)
+  await win.getByRole('button', { name: /^Music\s*1$/ }).click()
+  await expect(win.getByRole('row', { name: /song\.mp3/ })).toBeVisible()
+})
+
+test('Q1 "Download later" waits in the queue until the queue is started', async () => {
+  await win.getByRole('button', { name: 'Add link' }).first().click()
+  const dlg = win.getByRole('dialog', { name: 'Add download' })
+  await dlg.getByLabel('Link').fill(base + '/ok.bin')
+  await dlg.getByLabel('Save to').fill(path.join(tmp, 'out'))
+  await dlg.getByRole('button', { name: 'Download later' }).click()
+  const row = win.getByRole('row', { name: /ok\.bin/ })
+  await expect(row).toContainText('Paused')
+  await expect(row.getByRole('img', { name: 'In the queue' })).toBeVisible()
+  await win.getByRole('button', { name: 'Start queue' }).click()
+  await expect(row).toContainText('Done', { timeout: 30000 })
+})
+
+test('Q2 the scheduler keeps its settings, and a finished queue asks before shutting down', async () => {
+  await app.evaluate(({ dialog }) => {
+    globalThis.__off = 0
+    globalThis.__gdmShutdown = () => { globalThis.__off++ }
+    dialog.showMessageBox = async () => ({ response: globalThis.__answer })
+    globalThis.__answer = 0
+  })
+  await win.getByRole('button', { name: 'Scheduler' }).click()
+  let dlg = win.getByRole('dialog', { name: 'Scheduler' })
+  await dlg.getByLabel('Start the queue at a set time').check()
+  await dlg.getByLabel('Start at').fill('03:30')
+  await dlg.getByLabel(/Shut down the computer/).check()
+  await dlg.getByRole('button', { name: 'Save' }).click()
+  await win.getByRole('button', { name: 'Scheduler' }).click()
+  dlg = win.getByRole('dialog', { name: 'Scheduler' })
+  await expect(dlg.getByLabel('Start at')).toHaveValue('03:30')
+  await dlg.getByRole('button', { name: 'Cancel' }).click()
+  const later = async (name) => {
+    await win.evaluate(([url, saveDir, fileName]) => window.swift.invoke('downloads:add', url, { saveDir, fileName, later: true }), [base + '/ok.bin', path.join(tmp, 'out'), name])
+    await win.evaluate(() => window.swift.invoke('queue:start'))
+    await expect(win.getByRole('row', { name: new RegExp(name) })).toContainText('Done', { timeout: 30000 })
+  }
+  await later('one.bin') // answer: Cancel
+  expect(await app.evaluate(() => globalThis.__off)).toBe(0)
+  await app.evaluate(() => { globalThis.__answer = 1 })
+  await later('two.bin') // answer: Shut down now
+  await expect.poll(() => app.evaluate(() => globalThis.__off)).toBe(1)
+})

@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { EventEmitter } = require('events')
+const { routeFor } = require('./routes.cjs')
 
 const MIN_SEG = 1 << 20 // never split into pieces smaller than 1 MiB
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -42,10 +43,34 @@ function uniquePath(dir, name, taken = new Set()) {
   }
 }
 
+// Kinds of files, each with its own folder inside the download folder.
+const CATEGORIES = {
+  compressed: ['Compressed', 'zip rar 7z tar gz bz2 xz zst iso cab'],
+  documents: ['Documents', 'pdf doc docx xls xlsx ppt pptx odt ods odp txt rtf csv epub'],
+  music: ['Music', 'mp3 m4a aac flac wav ogg opus wma'],
+  programs: ['Programs', 'exe msi msix apk dmg deb rpm appimage'],
+  video: ['Video', 'mp4 mkv avi mov wmv webm flv m4v mpg mpeg ts'],
+}
+
+function categoryOf(name) {
+  const ext = path.extname(String(name || '')).slice(1).toLowerCase()
+  return Object.keys(CATEGORIES).find((k) => CATEGORIES[k][1].split(' ').includes(ext)) || 'other'
+}
+
+// Only the usual download folder is sorted: a folder the user picked for one file is left as it is.
+function folderFor(dir, name, settings) {
+  const cat = categoryOf(name)
+  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+  return settings.sort_folders && cat !== 'other' && same(dir, settings.download_dir) ? path.join(dir, CATEGORIES[cat][0]) : dir
+}
+
 // Network and disk errors in plain words, for the notices and dialogs.
 function friendly(e) {
   const code = e?.cause?.code || e?.code
   const text = String(e?.message || e)
+  // the names the browser's network part uses, for requests that go through a proxy
+  if (/net::ERR_(PROXY|TUNNEL|SOCKS)/.test(text)) return 'Could not reach the proxy.'
+  if (/net::ERR_/.test(text)) return 'Could not reach the server.'
   const byCode = {
     ENOTFOUND: 'The server address could not be found.',
     ECONNREFUSED: 'The server refused the connection.',
@@ -70,8 +95,8 @@ function checkUrl(url) {
 }
 
 // Ask for byte 0 only: a 206 proves the server supports ranges and tells us the total size.
-async function probe(url, headers = {}) {
-  const res = await fetch(url, { headers: { ...headers, Range: 'bytes=0-0' }, redirect: 'follow' }).catch((e) => { throw new Error(friendly(e)) })
+async function probe(url, headers = {}, request = fetch) {
+  const res = await request(url, { headers: { ...headers, Range: 'bytes=0-0' }, redirect: 'follow' }).catch((e) => { throw new Error(friendly(e)) })
   let size = null
   let resumable = false
   if (res.status === 206) {
@@ -116,10 +141,11 @@ class Manager extends EventEmitter {
     this.defaults = defaults
     this.jobs = new Map()
     this.tools = null // set by the app: the video helpers (see tools.cjs)
+    this.proxyFetch = null // set by the app: (proxy address) => a fetch that goes through it
     this.bucket = 0
     this.bucketAt = Date.now()
     for (const d of Object.values(store.data.downloads)) {
-      if (d.status === 'downloading') d.status = 'paused' // app closed mid-download
+      if (d.status === 'downloading' || (d.queue && d.status === 'queued')) d.status = 'paused' // app closed mid-download; the queue does not restart by itself
     }
   }
 
@@ -131,10 +157,17 @@ class Manager extends EventEmitter {
     if (key === 'max_parallel') this.schedule()
   }
 
+  // The headers, proxy, number of connections and fetch to use for one address.
+  route(url, headers) {
+    const r = routeFor(url, headers, this.settings())
+    if (r.proxy && !this.proxyFetch) throw new Error('Could not reach the proxy.') // never go around a proxy the user asked for
+    return { ...r, fetch: r.proxy ? this.proxyFetch(r.proxy) : fetch }
+  }
+
   list() {
     return Object.values(this.store.data.downloads)
       .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
-      .map(({ headers, ...rest }) => rest) // headers can hold cookies: never leave the main process
+      .map(({ headers, ...rest }) => ({ ...rest, category: categoryOf(rest.file_name) })) // headers can hold cookies: never leave the main process
   }
 
   get(id) {
@@ -153,18 +186,20 @@ class Manager extends EventEmitter {
     const url = checkUrl(rawUrl)
     const s = this.settings()
     const headers = opts.headers || {}
-    const info = await probe(url, headers)
-    const dir = opts.saveDir || s.download_dir
+    const way = this.route(url, headers)
+    const info = await probe(url, way.headers, way.fetch)
+    const name = opts.fileName ? sanitize(opts.fileName) : info.fileName
+    const dir = folderFor(opts.saveDir || s.download_dir, name, s)
     fs.mkdirSync(dir, { recursive: true })
     const taken = new Set(Object.values(this.store.data.downloads).map((d) => d.save_path))
-    const savePath = uniquePath(dir, opts.fileName ? sanitize(opts.fileName) : info.fileName, taken)
+    const savePath = uniquePath(dir, name, taken)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     const d = {
       id, url, final_url: info.finalUrl, file_name: path.basename(savePath), save_path: savePath,
       temp_path: path.join(s.temp_dir, id + '.part'),
-      size_bytes: info.size, downloaded_bytes: 0, status: 'queued', connections: s.max_connections,
-      speed_limit: null, resumable: info.resumable, etag: info.etag, last_modified: info.lastModified,
+      size_bytes: info.size, downloaded_bytes: 0, status: opts.later ? 'paused' : 'queued', connections: way.connections,
+      speed_limit: null, resumable: info.resumable, etag: info.etag, last_modified: info.lastModified, queue: !!opts.later,
       headers, error: null, created_at: now, updated_at: now, completed_at: null, segments: [], speed: 0,
     }
     this.store.data.downloads[id] = d
@@ -205,9 +240,9 @@ class Manager extends EventEmitter {
     const m = opts.media || {}
     if (m.kind !== 'video' && m.kind !== 'audio') throw new Error('That value is not allowed.')
     const s = this.settings()
-    const dir = opts.saveDir || s.download_dir
-    fs.mkdirSync(dir, { recursive: true })
     const ext = m.kind === 'audio' ? (m.format === 'mp3' ? 'mp3' : 'm4a') : 'mp4' // the real ending is known when it is finished
+    const dir = folderFor(opts.saveDir || s.download_dir, `x.${ext}`, s)
+    fs.mkdirSync(dir, { recursive: true })
     const taken = new Set(Object.values(this.store.data.downloads).map((x) => x.save_path))
     const wanted = sanitize(String(opts.fileName || opts.title || 'video').replace(/\.[a-z0-9]{2,4}$/i, '')).slice(0, 150)
     const savePath = uniquePath(dir, `${wanted}.${ext}`, taken)
@@ -266,7 +301,8 @@ class Manager extends EventEmitter {
     if (d.downloaded_bytes > 0) {
       if (!d.resumable) this.reset(d)
       else {
-        const p = await probe(d.final_url || d.url, d.headers)
+        const way = this.route(d.url, d.headers)
+        const p = await probe(d.final_url || d.url, way.headers, way.fetch)
         if (p.etag !== d.etag || p.lastModified !== d.last_modified || p.size !== d.size_bytes) this.reset(d)
       }
     }
@@ -302,9 +338,10 @@ class Manager extends EventEmitter {
   async fetchSegment(d, s, job) {
     s.status = 'active'
     const from = s.start + s.done
-    const headers = { ...d.headers }
+    const way = this.route(d.url, d.headers)
+    const headers = { ...way.headers }
     if (d.resumable) headers.Range = `bytes=${from}-${s.end >= 0 ? s.end : ''}`
-    const res = await fetch(d.final_url || d.url, { headers, signal: job.abort.signal })
+    const res = await way.fetch(d.final_url || d.url, { headers, signal: job.abort.signal })
     if (d.resumable && res.status !== 206) throw new Error('The server stopped supporting partial downloads.')
     if (!res.ok) throw new Error(`The server replied ${res.status}.`)
     const reader = res.body.getReader()
@@ -436,4 +473,4 @@ class Manager extends EventEmitter {
   }
 }
 
-module.exports = { Manager, probe, planSegments, sanitize, checkUrl, friendly }
+module.exports = { Manager, probe, planSegments, sanitize, checkUrl, friendly, categoryOf, folderFor }

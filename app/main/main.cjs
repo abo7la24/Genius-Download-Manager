@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, dialog, clipboard, nativeTheme } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, dialog, clipboard, nativeTheme, powerSaveBlocker, session, screen } = require('electron')
 const cp = require('child_process')
 const path = require('path')
 const fs = require('fs')
@@ -8,13 +8,17 @@ const { toFirefoxManifest } = require('./firefox.cjs')
 const { tm, resolveLanguage } = require('./i18n.cjs')
 const { extensionIdFromKey, isOwnExtension } = require('./trust.cjs')
 const { Manager, probe, checkUrl, sanitize } = require('./engine.cjs')
-const { Tools } = require('./tools.cjs')
+const { Tools, isYoutube } = require('./tools.cjs')
+const { Queue, due } = require('./queue.cjs')
+const { validProxy, validRules } = require('./routes.cjs')
 const { Updater, checkAddress } = require('./updater.cjs')
 const pkg = require('../package.json')
 const { probeMedia } = require('./media.cjs')
 const { reviewCapture, openPrompt, showToast, openProgress, closeProgress, pushProgress, registerWindowIpc, setLanguageProvider } = require('./windows.cjs')
 const { startBridge } = require('./bridge.cjs')
 
+// before the lock: a copy with its own data folder (tests) is not the same program as the installed one
+if (process.env.GDM_USERDATA) app.setPath('userData', process.env.GDM_USERDATA)
 if (!app.requestSingleInstanceLock()) app.quit()
 
 // Light on memory and CPU: a plain list does not need a graphics card, so no separate graphics process.
@@ -30,8 +34,9 @@ const ICON = path.join(__dirname, '..', 'assets', 'icon.png')
 const TRAY_ICON = path.join(__dirname, '..', 'assets', 'tray.png')
 
 function createWindow() {
+  const area = screen.getPrimaryDisplay().workAreaSize
   win = new BrowserWindow({
-    width: 1000, height: 640, minWidth: 800, minHeight: 520, show: false, title: 'Genius Download Manager', backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171c' : '#ffffff',
+    width: Math.max(800, Math.min(1100, area.width)), height: Math.max(520, Math.min(720, area.height)), minWidth: 800, minHeight: 520, show: false, title: 'Genius Download Manager', backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171c' : '#ffffff',
     icon: ICON, autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
@@ -115,7 +120,15 @@ function validSetting(key, v) {
     case 'app_auto_update':
     case 'ytdlp_auto_update':
     case 'progress_window':
-    case 'show_toasts': return typeof v === 'boolean'
+    case 'show_toasts':
+    case 'sort_folders':
+    case 'schedule_on':
+    case 'schedule_shutdown': return typeof v === 'boolean'
+    case 'schedule_start': return /^([01]\d|2[0-3]):[0-5]\d$/.test(v)
+    case 'schedule_stop': return v === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(v)
+    case 'schedule_days': return Array.isArray(v) && v.length <= 7 && v.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    case 'proxy': return v === '' || validProxy(v)
+    case 'site_rules': return validRules(v)
     case 'theme': return v === 'system' || v === 'light' || v === 'dark'
     case 'language': return ['system', 'en', 'ar', 'fr'].includes(v)
     case 'update_url': try { if (v) checkAddress(v); return typeof v === 'string' && v.length < 300 } catch { return false }
@@ -126,7 +139,6 @@ function validSetting(key, v) {
   }
 }
 
-if (process.env.GDM_USERDATA) app.setPath('userData', process.env.GDM_USERDATA)
 
 app.whenReady().then(() => {
   const userData = app.getPath('userData')
@@ -138,17 +150,27 @@ app.whenReady().then(() => {
   manager = new Manager(store, {
     download_dir: app.getPath('downloads'), temp_dir: path.join(userData, 'tmp'),
     max_connections: 8, max_parallel: 3, speed_limit_kbps: 0, capture_enabled: true, capture_skip_ext: 'jpg,jpeg,png,gif,webp,svg,ico',
-    capture_prompt: true, show_toasts: true, progress_window: true, auto_pair: true, ytdlp_auto_update: true, app_auto_update: true, update_url: '', theme: 'system', language: 'system',
+    capture_prompt: true, show_toasts: true, progress_window: true, auto_pair: true, ytdlp_auto_update: true, app_auto_update: true, update_url: '', theme: 'system', language: 'system', sort_folders: true,
+    schedule_on: false, schedule_start: '02:00', schedule_stop: '', schedule_days: [0, 1, 2, 3, 4, 5, 6], schedule_shutdown: false, proxy: '', site_rules: [],
   })
   nativeTheme.themeSource = manager.settings().theme // follows the system unless the user chose
   setLanguageProvider(currentLang)
   // video and audio from web pages: the helper programs live in the app's data folder, not in the installer
   const tools = new Tools({ dir: process.env.GDM_TOOLS_DIR || path.join(userData, 'tools'), base: process.env.GDM_TOOLS_BASE || 'https://github.com' })
   manager.tools = tools
+  // Requests through a proxy use the browser's network part: one private session per proxy address.
+  const proxies = new Map()
+  manager.proxyFetch = (proxy) => async (url, options) => {
+    if (!proxies.has(proxy)) {
+      const ses = session.fromPartition(`gdm-proxy-${proxies.size}`, { cache: false })
+      proxies.set(proxy, ses.setProxy({ proxyRules: proxy }).then(() => ses))
+    }
+    return (await proxies.get(proxy)).fetch(url, options)
+  }
   const updater = new Updater({ current: app.getVersion(), dir: path.join(userData, 'updates'), feedUrl: () => manager.settings().update_url || (process.env.GDM_NO_BUILTIN_FEED ? '' : pkg.gdmUpdateUrl) || '' })
   updater.on('change', (state) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('update:state', state) })
   if (!process.env.GDM_NO_AUTO_UPDATE) {
-    const auto = () => { if (manager.settings().app_auto_update && (manager.settings().update_url || pkg.gdmUpdateUrl)) updater.check(); maybeAutoUpdateHelper() }
+    const auto = () => { if (manager.settings().app_auto_update && (manager.settings().update_url || (process.env.GDM_NO_BUILTIN_FEED ? '' : pkg.gdmUpdateUrl))) updater.check(); maybeAutoUpdateHelper() }
     setTimeout(auto, 30000).unref?.()
     setInterval(auto, 24 * 3600000).unref?.()
   }
@@ -172,7 +194,8 @@ app.whenReady().then(() => {
     const base = { url, saveDir: manager.settings().download_dir }
     let info
     try {
-      const p = await probe(checkUrl(url), headers)
+      const way = manager.route(checkUrl(url), headers)
+      const p = await probe(checkUrl(url), way.headers, way.fetch)
       info = { ...base, fileName: fileName || p.fileName, size: p.size, resumable: p.resumable }
     } catch (e) {
       info = { ...base, fileName: fileName || '', error: e.message } // still shown, with the reason
@@ -218,14 +241,20 @@ app.whenReady().then(() => {
   }
 
   const mediaBusy = () => [...manager.jobs.keys()].some((id) => manager.store.data.downloads[id]?.kind === 'media')
-  function maybeAutoUpdateHelper() {
+  let updatingHelpers = false
+  // Once a day for the video helper, once in four weeks for the (large) conversion helper. Only a check that
+  // finished counts: one that failed, or was cut off by closing the program, is tried again next time.
+  async function maybeAutoUpdateHelper() {
     const s = manager.settings()
-    if (!s.ytdlp_auto_update || process.env.GDM_YTDLP_SCRIPT) return
-    if (Date.now() - (s.media_checked_at || 0) < 7 * 86400000) return
-    const ffmpegDue = Date.now() - (s.ffmpeg_checked_at || 0) > 28 * 86400000
-    manager.setSetting('media_checked_at', Date.now())
-    if (ffmpegDue) manager.setSetting('ffmpeg_checked_at', Date.now())
-    tools.updateHelpers({ ffmpeg: ffmpegDue, busy: mediaBusy() }).catch(() => {})
+    if (!s.ytdlp_auto_update || process.env.GDM_YTDLP_SCRIPT || updatingHelpers) return
+    if (Date.now() - (s.helpers_checked_at || 0) < 86400000) return
+    const ffmpegDue = Date.now() - (s.ffmpeg_updated_at || 0) > 28 * 86400000
+    updatingHelpers = true
+    try {
+      const done = await tools.updateHelpers({ ffmpeg: ffmpegDue, busy: mediaBusy() })
+      if (done.ytdlp !== 'busy') manager.setSetting('helpers_checked_at', Date.now())
+      if (ffmpegDue && done.ffmpeg !== 'busy') manager.setSetting('ffmpeg_updated_at', Date.now())
+    } catch (e) { console.error('helper update:', e.message) } finally { updatingHelpers = false }
   }
 
   async function reviewMedia({ url, headers = {}, fromBrowser = true, title }) {
@@ -237,8 +266,13 @@ app.whenReady().then(() => {
           prompt.update({ step: 'Getting the video helper…', progress: 0 })
           await tools.ensureYtdlp((p) => prompt.update({ step: 'Getting the video helper…', progress: p }))
         }
+        if (isYoutube(url) && !tools.denoPath()) {
+          prompt.update({ step: 'Getting the YouTube helper…', progress: 0 })
+          await tools.ensureDeno((p) => prompt.update({ step: 'Getting the YouTube helper…', progress: p })).catch((e) => console.error('deno:', e.message))
+        }
         prompt.update({ step: 'Looking at the page…', progress: null })
-        found = await probeMedia(tools, checkUrl(url), headers)
+        const way = manager.route(checkUrl(url), headers)
+        found = await probeMedia(tools, checkUrl(url), way.headers, way.proxy)
         maybeAutoUpdateHelper()
         const thumbnail = await fetchThumb(found.thumbnail)
         prompt.update({
@@ -283,6 +317,41 @@ app.whenReady().then(() => {
     },
   })
 
+  // The queue and its clock. The computer is kept awake while the queue runs.
+  const queue = new Queue(manager)
+  let awake = null
+  queue.on('running', (on) => {
+    if (awake !== null) powerSaveBlocker.stop(awake)
+    awake = on ? powerSaveBlocker.start('prevent-app-suspension') : null
+  })
+  queue.on('finished', async () => {
+    if (!manager.settings().schedule_shutdown) return
+    showWindow()
+    const L = currentLang()
+    const countdown = new AbortController()
+    const timer = setTimeout(() => countdown.abort(), 60000)
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: [tm(L, 'Cancel'), tm(L, 'Shut down now')], defaultId: 0, cancelId: 0, noLink: true, signal: countdown.signal,
+      title: tm(L, 'The queue is finished'), message: tm(L, 'The computer will shut down in one minute.'),
+    })
+    clearTimeout(timer)
+    if (!countdown.signal.aborted && r.response !== 1) return
+    if (manager.list().some((d) => d.status === 'downloading' || d.status === 'queued')) return // something new started meanwhile
+    manager.store.flush()
+    // /t 0 does not force programs closed, so unsaved work still stops the shutdown. Tests replace __gdmShutdown.
+    const off = globalThis.__gdmShutdown || (() => cp.spawn('shutdown', ['/s', '/t', '0'], { detached: true, stdio: 'ignore' }).unref())
+    off()
+  })
+  let looked = new Date()
+  setInterval(() => {
+    const s = manager.settings()
+    const prev = looked
+    looked = new Date()
+    if (!s.schedule_on) return
+    if (due(prev, looked, s.schedule_start, s.schedule_days)) queue.start()
+    if (s.schedule_stop && due(prev, looked, s.schedule_stop, [0, 1, 2, 3, 4, 5, 6])) queue.stop()
+  }, 15000).unref?.()
+
   let pending = null
   let progTimer = null
   manager.on('change', () => {
@@ -308,7 +377,11 @@ app.whenReady().then(() => {
 
   const h = (ch, fn) => ipcMain.handle(ch, (_e, ...a) => fn(...a))
   h('downloads:list', () => manager.list())
-  h('downloads:add', (url, opts = {}) => manager.add(url, { saveDir: opts.saveDir || undefined, fileName: opts.fileName || undefined }))
+  h('downloads:add', (url, opts = {}) => manager.add(url, { saveDir: opts.saveDir || undefined, fileName: opts.fileName || undefined, later: opts.later === true }))
+  h('queue:add', (id) => queue.add(id))
+  h('queue:remove', (id) => queue.remove(id))
+  h('queue:start', () => queue.start())
+  h('queue:stop', () => queue.stop())
   h('downloads:pause', (id) => manager.pause(id))
   h('downloads:resume', (id) => manager.resume(id))
   h('downloads:cancel', (id) => manager.cancel(id))
@@ -363,6 +436,16 @@ app.whenReady().then(() => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('lang:set', currentLang())
       if (tray) buildTrayMenu()
     }
+  })
+  // The main window grows (never past the screen) when a dialog inside it is taller than it is.
+  h('window:fitDialog', (need) => {
+    if (!Number.isFinite(need) || !win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return
+    const missing = Math.ceil(need) - win.getContentSize()[1]
+    if (missing <= 0) return
+    const b = win.getBounds()
+    const wa = screen.getDisplayMatching(b).workArea
+    const height = Math.min(wa.height, b.height + missing)
+    if (height > b.height) win.setBounds({ ...b, height, y: Math.max(wa.y, Math.min(b.y, wa.y + wa.height - height)) })
   })
   h('dialog:pickFolder', async () => {
     const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow() || undefined, { properties: ['openDirectory', 'createDirectory'] })

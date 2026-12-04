@@ -30,7 +30,7 @@ describe('every text the windows show is translated', () => {
     })
     it(`${lang}: nothing is left in English by mistake (except names and symbols)`, () => {
       const same = keys.filter((k) => DICT[lang][k] === k)
-      const allowed = new Set(['Version {version}', '{height}p {fps} fps', 'Actions', 'Pause', 'Chrome, Edge, Brave, Opera', '{height}p', '{n} s', '{m} min {s} s', '{h} h {m} min', 'Installed ({version})', 'Installed', 'Chrome, Edge, Brave, Opera'])
+      const allowed = new Set(['Documents', 'Version {version}', '{height}p {fps} fps', 'Actions', 'Pause', 'Chrome, Edge, Brave, Opera', '{height}p', '{n} s', '{m} min {s} s', '{h} h {m} min', 'Installed ({version})', 'Installed', 'Chrome, Edge, Brave, Opera'])
       expect(same.filter((k) => !allowed.has(k))).toEqual([])
     })
   }

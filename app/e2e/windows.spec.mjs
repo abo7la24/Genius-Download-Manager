@@ -93,6 +93,8 @@ test('W1 a link from the browser opens its own window, and Download starts it', 
   await expect(prompt.getByLabel('File name')).toHaveValue('report.bin') // from the server, before any click
   await expect(prompt.getByText('127.0.0.1')).toBeVisible()
   await expect(prompt.getByText('3.0 MB')).toBeVisible()
+  // the whole form is visible: the window is as tall as it, nothing to scroll
+  await expect.poll(() => prompt.evaluate(() => document.querySelector('.win').offsetHeight - innerHeight)).toBeLessThanOrEqual(1)
   if (process.env.GDM_SHOTS) await prompt.screenshot({ path: path.join(process.env.GDM_SHOTS, 'prompt.png') }) // dev aid
   await press(prompt, 'Download')
   await expect(win.getByRole('row', { name: /report\.bin/ })).toContainText('Done', { timeout: 20000 })

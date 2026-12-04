@@ -1,14 +1,17 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 // Keeps the window exactly as tall as the form inside it.
 export function useFit() {
+  const sent = useRef(0)
+  // after every render: the "Loading" line and the form that replaces it are different elements
   useEffect(() => {
-    const el = document.querySelector('.win')
+    const el = document.querySelector<HTMLElement>('.win')
     if (!el) return
-    const send = () => window.gdm.fit?.((el as HTMLElement).offsetHeight)
-    const ro = new ResizeObserver(send)
+    const ro = new ResizeObserver(() => {
+      const h = el.offsetHeight
+      if (h && h !== sent.current) window.gdm.fit?.((sent.current = h))
+    })
     ro.observe(el)
-    send()
     return () => ro.disconnect()
   })
 }

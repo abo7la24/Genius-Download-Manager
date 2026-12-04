@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
+const { isYoutube } = require('./tools.cjs')
 
 const sizeOf = (f, duration) => f.filesize || f.filesize_approx || (f.tbr && duration ? Math.round(((f.tbr * 1000) / 8) * duration) : null)
 const hasVideo = (f) => f.vcodec && f.vcodec !== 'none'
@@ -51,14 +52,16 @@ function buildOptions(info) {
 }
 
 // The arguments for one download. A list, never a command line text, so nothing in a link or a title can run as a command.
-function buildDownloadArgs({ url, headers = {}, media, outDir, baseName, ffmpegPath }) {
+function buildDownloadArgs({ url, headers = {}, proxy, media, outDir, baseName, ffmpegPath, denoPath }) {
   const a = [
     '--no-playlist', '--no-warnings', '--newline', '--no-colors', '--windows-filenames', '--no-mtime', '--socket-timeout', '20',
     '-P', outDir, '-o', `${String(baseName).replace(/%/g, '%%')}.%(ext)s`,
     '--progress-template', 'download:GDM %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s',
   ]
   for (const [k, v] of Object.entries(headers)) if (v) a.push('--add-header', `${k}:${v}`)
+  if (proxy) a.push('--proxy', proxy)
   if (ffmpegPath) a.push('--ffmpeg-location', ffmpegPath)
+  if (denoPath) a.push('--js-runtimes', `deno:${denoPath}`)
   if (media.kind === 'audio') {
     if (media.format === 'mp3') a.push('-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0')
     else a.push('-f', 'bestaudio[ext=m4a]/bestaudio/best')
@@ -131,18 +134,21 @@ function run(cmd, args, env, signal) {
   return spawn(cmd, args, { env: { ...process.env, ...env, PYTHONIOENCODING: 'utf-8' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal })
 }
 
-// Reads the page and returns what can be chosen. Gives up after a minute.
-function probeMedia(tools, url, headers = {}) {
+// Reads the page and returns what can be chosen. Gives up after three minutes (a slow line, or the helpers' first start).
+function probeMedia(tools, url, headers = {}, proxy = '') {
   return new Promise((resolve, reject) => {
     const cmd = tools.ytdlpCommand()
     if (!cmd) return reject(new Error('The video helper is not installed.'))
-    const args = [...cmd.args, '-J', '--no-playlist', '--no-warnings', '--skip-download', '--socket-timeout', '20']
+    // a channel or a list is only refused, so do not read its (maybe thousands of) videos: the first one is enough to know
+    const args = [...cmd.args, '-J', '--no-playlist', '--flat-playlist', '--playlist-items', '1', '--no-warnings', '--skip-download', '--socket-timeout', '20']
     for (const [k, v] of Object.entries(headers)) if (v) args.push('--add-header', `${k}:${v}`)
+    if (proxy) args.push('--proxy', proxy)
+    if (tools.denoPath()) args.push('--js-runtimes', `deno:${tools.denoPath()}`)
     args.push('--', url)
     const child = run(cmd.cmd, args, cmd.env)
     let out = ''
     let err = ''
-    const timer = setTimeout(() => { killTree(child); reject(new Error('The server took too long to answer.')) }, 60000)
+    const timer = setTimeout(() => { killTree(child); reject(new Error('The server took too long to answer.')) }, 180000)
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d })
     child.stderr.setEncoding('utf8').on('data', (d) => { err += d })
     child.on('error', (e) => { clearTimeout(timer); reject(e) })
@@ -172,13 +178,20 @@ async function runMedia(m, d, job) {
     await tools.ensureFfmpeg((p) => { d.note = 'Getting the conversion helper…'; d.noteProgress = p; m.emit('change') })
     noteOff(); delete d.noteProgress
   }
+  if (isYoutube(d.url) && !tools.denoPath()) {
+    d.note = 'Getting the YouTube helper…'; m.emit('change')
+    // without it most videos still download, so a failure here is not the end
+    await tools.ensureDeno((p) => { d.noteProgress = p; m.emit('change') }).catch((e) => console.error('deno:', e.message))
+    noteOff(); delete d.noteProgress
+  }
   if (job.abort.signal.aborted) return
 
   const outDir = path.dirname(d.save_path)
   fs.mkdirSync(outDir, { recursive: true })
   const cmd = tools.ytdlpCommand()
   const ffmpegPath = d.media.needsFfmpeg || d.media.kind === 'video' ? tools.ffmpegPath() : null
-  const args = [...cmd.args, ...buildDownloadArgs({ url: d.url, headers: d.headers, media: d.media, outDir, baseName: d.media.baseName, ffmpegPath })]
+  const way = m.route(d.url, d.headers)
+  const args = [...cmd.args, ...buildDownloadArgs({ url: d.url, headers: way.headers, proxy: way.proxy, media: d.media, outDir, baseName: d.media.baseName, ffmpegPath, denoPath: tools.denoPath() })]
   const child = run(cmd.cmd, args, cmd.env)
   job.child = child
   job.abort.signal.addEventListener('abort', () => killTree(child), { once: true })

@@ -64,6 +64,19 @@ test('V1 a page with a video opens a window listing every quality', async () => 
   expect(options.some((o) => /^720p · MP4 · about 11\.4 MB$/.test(o))).toBe(true)
   expect(options.some((o) => /^360p/.test(o))).toBe(true)
   await expect(prompt.getByRole('radio', { name: 'Video' })).toBeChecked()
+  // the whole window is visible: it is as tall as its content, nothing to scroll
+  await expect.poll(() => prompt.evaluate(() => document.querySelector('.win').offsetHeight - innerHeight)).toBeLessThanOrEqual(1)
+})
+
+test('V1b a video page pasted under "Add link" opens the quality window instead of saving the page', async () => {
+  await boot()
+  await win.getByRole('button', { name: 'Add link' }).first().click()
+  await win.getByLabel('Link', { exact: true }).fill('https://www.youtube.com/watch?v=ok')
+  const opened = app.waitForEvent('window')
+  await win.getByRole('button', { name: 'Start download' }).click()
+  const prompt = await opened
+  await expect(prompt.getByLabel('Quality')).toBeVisible({ timeout: 15000 })
+  expect(await win.evaluate(() => window.swift.invoke('downloads:list'))).toHaveLength(0)
 })
 
 test('V2 choose 720p: it downloads, a progress window shows it, the file is right, and the choice is remembered', async () => {
@@ -74,8 +87,8 @@ test('V2 choose 720p: it downloads, a progress window shows it, the file is righ
   await press(prompt, 'Download')
   const progress = await windowWith('progress.html')
   await expect(progress.getByRole('heading', { name: 'Sample_ the video _ part 2.mp4' })).toBeVisible()
-  await expect.poll(() => fs.existsSync(out) && fs.readdirSync(out).includes('Sample_ the video _ part 2.mp4'), { timeout: 20000 }).toBe(true)
-  expect(fs.statSync(path.join(out, 'Sample_ the video _ part 2.mp4')).size).toBe(2000000)
+  await expect.poll(() => fs.existsSync(path.join(out, 'Video')) && fs.readdirSync(path.join(out, 'Video')).includes('Sample_ the video _ part 2.mp4'), { timeout: 20000 }).toBe(true)
+  expect(fs.statSync(path.join(out, 'Video', 'Sample_ the video _ part 2.mp4')).size).toBe(2000000)
   expect(selectorOf(downloadLog().at(-1))).toContain('[height<=720]')
   // the next time, 720p is already chosen
   const again = await openPrompt('https://example.com/watch?v=ok')
@@ -91,7 +104,7 @@ test('V3 audio only: the original file, or MP3', async () => {
   expect(options[1]).toMatch(/^MP3 \(converted\)/)
   await prompt.getByLabel('Quality').selectOption('mp3')
   await press(prompt, 'Download')
-  await expect.poll(() => fs.existsSync(out) && fs.readdirSync(out).some((f) => f.endsWith('.mp3')), { timeout: 20000 }).toBe(true)
+  await expect.poll(() => fs.existsSync(path.join(out, 'Music')) && fs.readdirSync(path.join(out, 'Music')).some((f) => f.endsWith('.mp3')), { timeout: 20000 }).toBe(true)
   const args = downloadLog().at(-1).args
   expect(args).toContain('-x')
   expect(args[args.indexOf('--audio-format') + 1]).toBe('mp3')

@@ -1,6 +1,6 @@
 # GDM (Genius Download Manager)
 
-A download manager for Windows: several connections per file, pause and resume that survives a restart, a browser add-on for Chrome, Edge, Brave and Firefox, video and audio from web pages (any quality, or audio only), automatic updates, and English, Arabic and French.
+A download manager for Windows: several connections per file, pause and resume that survives a restart, a browser add-on for Chrome, Edge, Brave and Firefox, video and audio from web pages (any quality, or audio only), file categories, download queues with a scheduler, many links at once, a proxy and rules per site, automatic updates, and English, Arabic and French.
 
 **This repository is public on purpose: you can read every line of the program before you run it.** Nothing here asks you to trust a promise, so below is exactly what the program does on your computer and how to check each claim.
 
@@ -8,12 +8,12 @@ A download manager for Windows: several connections per file, pause and resume t
 
 ## Download
 
-Latest installer: [`GDM-Setup-0.1.1.exe`](GDM-Setup-0.1.1.exe) (its published SHA-256 is in [`latest.json`](latest.json)).
+Latest installer: [`GDM-Setup-0.1.2.exe`](GDM-Setup-0.1.2.exe) (its published SHA-256 is in [`latest.json`](latest.json)).
 
 The installer is **not code-signed**, so Windows SmartScreen will say "unknown publisher". That is expected until a signing certificate is bought. Before you run it, check that your copy is the one published here (PowerShell):
 
 ```powershell
-(Get-FileHash .\GDM-Setup-0.1.1.exe -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash .\GDM-Setup-0.1.2.exe -Algorithm SHA256).Hash.ToLower()
 ```
 
 The result must equal the `sha256` in `latest.json`. The program itself checks the same value before it installs any update.
@@ -25,12 +25,12 @@ The result must equal the `sha256` in `latest.json`. The program itself checks t
 | Downloads the links you give it (or that your browser add-on sends) | the address you chose, nothing else | `app/main/engine.cjs` |
 | Listens on `127.0.0.1:17689` for the browser add-on | this computer only; needs a secret token; refuses web pages; a new add-on needs your approval (GDM's own add-on is recognised by its fixed id) | `app/main/bridge.cjs`, `app/main/trust.cjs` |
 | Looks for updates | `https://raw.githubusercontent.com/abo7la24/gdm-releases/main/latest.json`, every day; downloads the installer, checks its SHA-256, installs when you close the program | `app/main/updater.cjs` |
-| Fetches the video helper (yt-dlp) and the conversion helper (ffmpeg), only when you first ask for a video | the official release pages on github.com/yt-dlp; each file is checked against the checksum published with the release and thrown away if it differs | `app/main/tools.cjs`, `app/main/media.cjs` |
+| Fetches the video helper (yt-dlp), the conversion helper (ffmpeg, about 200 MB) and, for YouTube, Deno (it runs the site's JavaScript for yt-dlp), only when a video first needs them; afterwards keeps them current (yt-dlp daily, the others monthly) | the official release pages on github.com/yt-dlp and github.com/denoland; each file is checked against the checksum published with the release and thrown away if it differs | `app/main/tools.cjs`, `app/main/media.cjs` |
 | Stores its settings and download list | `%APPDATA%\gdm` (a JSON file) and your downloads folder | `app/main/store.cjs` |
 
-It has **no accounts, no analytics, no telemetry and no advertising**, and it sends nothing about you anywhere. You can confirm that by searching the code for network calls (`grep -rn "fetch(" app/main app/extension`): `engine.cjs` (your links), `tools.cjs` and `updater.cjs` (checked helpers and updates), `main.cjs` (the small preview picture of a video, from the video's own site), and the add-on's calls to `127.0.0.1`. When you ask for a video, yt-dlp itself talks to that video's site, as a browser would.
+It has **no accounts, no analytics, no telemetry and no advertising**, and it sends nothing about you anywhere. You can confirm that by searching the code for network calls (`grep -rn "fetch(" app/main app/extension`): `engine.cjs` (your links), `tools.cjs` and `updater.cjs` (checked helpers and updates), `main.cjs` (the small preview picture of a video, from the video's own site), and the add-on's calls to `127.0.0.1`. A proxy is used only if you set one. When you ask for a video, yt-dlp itself talks to that video's site, as a browser would.
 
-**The browser add-on** (`app/extension/`) asks for: `downloads` (to take over downloads you choose), `cookies` (sent only to the GDM program on your own computer, so logged-in downloads work), `webRequest` (to list the videos on a page), `storage`, `tabs`, `alarms` (to reconnect when GDM starts later) and access to all sites (it needs to see the download links on any page). Its whole code is four small files.
+**The browser add-on** (`app/extension/`) asks for: `downloads` (to take over downloads you choose), `cookies` (sent only to the GDM program on your own computer, so logged-in downloads work), `webRequest` (to list the videos on a page), `storage`, `tabs`, `alarms` (to reconnect when GDM starts later) and access to all sites (it needs to see the download links on any page). It also puts a download button on videos in web pages. Its whole code is five small files.
 
 ## Read the important parts first
 
@@ -44,8 +44,8 @@ It has **no accounts, no analytics, no telemetry and no advertising**, and it se
 ```powershell
 cd app
 npm install
-npm test          # 97 unit tests
-npm run e2e       # 90 end-to-end tests that drive the real app
+npm test          # 113 unit tests
+npm run e2e       # 99 end-to-end tests that drive the real app (close GDM first)
 npm run dist      # builds the installer into release/
 ```
 
@@ -54,7 +54,7 @@ Builds are not bit-for-bit reproducible, so your installer will not have the sam
 ## Honest limits
 
 - Not code-signed, and not audited by a third party. Reading and running the tests is the check available today.
-- Video downloads were tested with a stand-in for yt-dlp, not yet against real sites. DRM-protected video is not supported and nothing here bypasses it.
+- Video downloads were tried with YouTube on one Windows PC; other sites are not tested. DRM-protected video is not supported and nothing here bypasses it.
 - The Firefox add-on is built but has not been tried in a real Firefox. Firefox only keeps unsigned add-ons until it closes.
 - Please respect each site's terms and copyright when you save videos.
 
@@ -66,7 +66,7 @@ Builds are not bit-for-bit reproducible, so your installer will not have the sam
 
 ## Third-party software
 
-Electron, React, lucide-react and the test tools are open source (MIT/ISC). yt-dlp (Unlicense) and ffmpeg (LGPL build) are **not included**; they are fetched on first use from their own release pages. GDM's own code is released under the [MIT License](LICENSE): you may use, change and share it, keeping the notice.
+Electron, React, lucide-react and the test tools are open source (MIT/ISC). yt-dlp (Unlicense) and ffmpeg (GPL build) and Deno (MIT) are **not included**; they are fetched on first use from their own release pages. GDM's own code is released under the [MIT License](LICENSE): you may use, change and share it, keeping the notice.
 
 ## Found a problem?
 
@@ -81,15 +81,15 @@ Open an issue on this repository. Please do not post a working exploit; describe
 هذا المستودع **عام عمداً** لتقرأ كل سطر من البرنامج قبل تشغيله. ملخص ما يفعله على جهازك:
 - ينزّل الروابط التي تعطيه إياها فقط، ويستمع على `127.0.0.1` فقط لإضافة المتصفح (برمز سري، ويرفض صفحات الويب).
 - يبحث عن التحديثات من عنوان واحد في هذا المستودع ويتحقق من بصمة SHA-256 قبل أي تثبيت.
-- يجلب أداتي الفيديو (yt-dlp) والتحويل (ffmpeg) من صفحاتهما الرسمية عند أول طلب فقط، بعد مطابقة البصمة المنشورة.
+- يجلب أداة الفيديو (yt-dlp) وأداة التحويل (ffmpeg، حوالي 200 ميجا) وأداة Deno الخاصة بيوتيوب من صفحاتها الرسمية عند أول حاجة إليها، بعد مطابقة البصمة المنشورة، ثم يحدّثها تلقائياً.
 - لا حسابات ولا تتبع ولا إعلانات ولا إرسال أي بيانات عنك.
 
 الترخيص: شيفرة GDM بترخيص MIT (ملف `LICENSE`).
 
 للتحقق من المثبّت الذي نزّلته:
 ```powershell
-(Get-FileHash .\GDM-Setup-0.1.1.exe -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash .\GDM-Setup-0.1.2.exe -Algorithm SHA256).Hash.ToLower()
 ```
 يجب أن يساوي حقل `sha256` في `latest.json`.
 
-**حدود صريحة:** المثبّت غير موقّع (سيحذّرك ويندوز "ناشر غير معروف")، ولم يراجعه طرف ثالث بعد، وتنزيل الفيديو جُرّب بأداة محاكية لا بمواقع حقيقية، وإضافة Firefox لم تُجرَّب في Firefox حقيقي. الأدلة المتاحة اليوم هي قراءة الشيفرة وتشغيل الاختبارات (`npm test` و`npm run e2e` داخل مجلد `app`).
+**حدود صريحة:** المثبّت غير موقّع (سيحذّرك ويندوز "ناشر غير معروف")، ولم يراجعه طرف ثالث بعد، وتنزيل الفيديو جُرّب مع يوتيوب على جهاز ويندوز واحد فقط، وإضافة Firefox لم تُجرَّب في Firefox حقيقي. الأدلة المتاحة اليوم هي قراءة الشيفرة وتشغيل الاختبارات (`npm test` و`npm run e2e` داخل مجلد `app`).

@@ -44,6 +44,7 @@ export const KNOWN_ERRORS = [
   'The disk is full.',
   'No permission to write to that folder.',
   'Could not reach the server.',
+  'Could not reach the proxy.',
   'The server stopped supporting partial downloads.',
   'The connection closed early.',
   'The file ended up the wrong size.',
@@ -73,7 +74,7 @@ export const KNOWN_ERRORS = [
 ] as const
 
 // Steps and notes that the app names in English and the window words in its own language.
-export const KNOWN_TEXT = ['Looking at the page…', 'Getting the video helper…', 'Getting the conversion helper…'] as const
+export const KNOWN_TEXT = ['Looking at the page…', 'Getting the video helper…', 'Getting the conversion helper…', 'Getting the YouTube helper…'] as const
 
 export function translateError(message: string | null | undefined): string {
   if (!message) return ''

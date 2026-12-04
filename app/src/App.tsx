@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download as DownloadIcon, Pause, Play, Plus, Puzzle, Settings as Gear, Trash2, ArrowUp, ArrowDown, File } from 'lucide-react'
-import { api, msg, type BrowserInfo, type Download, type Status, type UpdateState } from './api'
+import { Download as DownloadIcon, Pause, Play, Plus, Puzzle, Settings as Gear, Trash2, ArrowUp, ArrowDown, ChevronDown, ChevronRight, CircleStop, ListChecks, CalendarClock, ListStart, ListX, Check, File, FileArchive, FileText, Music, Package, Film, Folder } from 'lucide-react'
+import { api, msg, type BrowserInfo, type Category, type Download, type Status, type UpdateState } from './api'
 import { bytes, eta, percent, speed, statusLabel } from './format'
-import { AddDialog, Bar, ConfirmRemove, DetailDialog, SettingsDialog } from './dialogs'
+import { AddDialog, BatchDialog, ConfirmClear, ConfirmRemove, DetailDialog, SchedulerDialog, SettingsDialog, type Tab } from './dialogs'
+import { MenuBar, type MenuDef } from './menubar'
 import { BrowserSetup } from './browsersetup'
 import { locale, setLang, t, translateError, useLang } from './i18n'
 
-type Filter = 'all' | 'active' | 'queued' | 'paused' | 'done' | 'stopped'
-type SortKey = 'file_name' | 'size_bytes' | 'percent' | 'speed' | 'status' | 'created_at'
+type Filter = 'all' | 'queue' | Category | 'unfinished' | 'active' | 'queued' | 'paused' | 'stopped' | 'done'
+type SortKey = 'queue' | 'file_name' | 'size_bytes' | 'status' | 'left' | 'speed' | 'updated_at' | 'created_at'
+interface Node { id: Filter; label: string; test: (d: Download) => boolean; children?: Node[] }
+
+const ICONS: Record<Category, typeof File> = { compressed: FileArchive, documents: FileText, music: Music, programs: Package, video: Film, other: File }
+const secondsLeft = (d: Download) => (d.status === 'downloading' && d.speed && d.size_bytes ? (d.size_bytes - d.downloaded_bytes) / d.speed : Infinity)
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' })
+const inQueue = (d: Download) => !!d.queue && d.status !== 'completed' && d.status !== 'cancelled'
+const showCategoriesSaved = () => { try { return localStorage.getItem('gdm.categories') !== 'off' } catch { return true } }
 
 interface Toast { id: number; text: string; error?: boolean }
 
@@ -17,7 +25,9 @@ export function App() {
   const [filter, setFilter] = useState<Filter>('all')
   const [sel, setSel] = useState<string[]>([])
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'created_at', dir: -1 })
-  const [dialog, setDialog] = useState<'add' | 'settings' | 'browser' | { detail: string } | { remove: string } | null>(null)
+  const [dialog, setDialog] = useState<'add' | 'batch' | 'browser' | 'clear' | 'scheduler' | { settings: Tab } | { detail: string } | { remove: string } | null>(null)
+  const [showTree, setShowTree] = useState(showCategoriesSaved)
+  const [closed, setClosed] = useState<Filter[]>(['unfinished'])
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [dir, setDir] = useState('')
@@ -25,21 +35,32 @@ export function App() {
   const [upd, setUpd] = useState<UpdateState | null>(null)
   const prev = useRef<Map<string, Status>>(new Map())
 
-  const FILTERS: { id: Filter; label: string; test: (s: Status) => boolean }[] = [
-    { id: 'all', label: t('All'), test: () => true },
-    { id: 'active', label: t('Downloading'), test: (s) => s === 'downloading' },
-    { id: 'queued', label: t('Waiting'), test: (s) => s === 'queued' },
-    { id: 'paused', label: t('Paused'), test: (s) => s === 'paused' },
-    { id: 'done', label: t('Done'), test: (s) => s === 'completed' },
-    { id: 'stopped', label: t('Failed or cancelled'), test: (s) => s === 'failed' || s === 'cancelled' },
+  const status = (...s: Status[]) => (d: Download) => s.includes(d.status)
+  const category = (id: Category, label: string): Node => ({ id, label, test: (d) => d.category === id })
+  const TREE: Node[] = [
+    { id: 'all', label: t('All'), test: () => true, children: [
+      category('compressed', t('Compressed')), category('documents', t('Documents')), category('music', t('Music')),
+      category('programs', t('Programs')), category('video', t('Video')),
+    ] },
+    { id: 'unfinished', label: t('Unfinished'), test: (d) => d.status !== 'completed', children: [
+      { id: 'active', label: t('Downloading'), test: status('downloading') },
+      { id: 'queued', label: t('Waiting'), test: status('queued') },
+      { id: 'paused', label: t('Paused'), test: status('paused') },
+      { id: 'stopped', label: t('Failed or cancelled'), test: status('failed', 'cancelled') },
+    ] },
+    { id: 'done', label: t('Done'), test: status('completed') },
+    { id: 'queue', label: t('Queue'), test: (d) => inQueue(d) },
   ]
+  const NODES = TREE.flatMap((n) => [n, ...(n.children ?? [])])
   const COLS: { key: SortKey; label: string; w: string }[] = [
-    { key: 'file_name', label: t('Name'), w: '32%' },
+    { key: 'file_name', label: t('Name'), w: '22%' },
+    { key: 'queue', label: t('Queue'), w: '7%' },
     { key: 'size_bytes', label: t('Size'), w: '10%' },
-    { key: 'percent', label: t('Progress'), w: '20%' },
+    { key: 'status', label: t('Status'), w: '17%' },
+    { key: 'left', label: t('Time left'), w: '11%' },
     { key: 'speed', label: t('Speed'), w: '11%' },
-    { key: 'status', label: t('Status'), w: '14%' },
-    { key: 'created_at', label: t('Added'), w: '13%' },
+    { key: 'updated_at', label: t('Last try'), w: '11%' },
+    { key: 'created_at', label: t('Added'), w: '11%' },
   ]
 
   const toast = useCallback((text: string, error = false) => {
@@ -81,18 +102,91 @@ export function App() {
 
   const act = (p: Promise<unknown>) => p.catch((e) => toast(msg(e), true))
   const all = list ?? []
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, all.filter((d) => f.test(d.status)).length])), [all]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = useMemo(() => {
-    const f = FILTERS.find((x) => x.id === filter)!
-    const val = (d: Download) => (sort.key === 'percent' ? percent(d) : (d[sort.key as keyof Download] as string | number | null) ?? 0)
-    return all.filter((d) => f.test(d.status)).sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sort.dir)
+    const f = NODES.find((x) => x.id === filter)!
+    const val = (d: Download) => (sort.key === 'left' ? secondsLeft(d) : sort.key === 'queue' ? Number(inQueue(d)) : d[sort.key] ?? 0)
+    return all.filter(f.test).sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sort.dir)
   }, [all, filter, sort]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const selected = all.filter((d) => sel.includes(d.id))
-  const canPause = selected.some((d) => d.status === 'downloading' || d.status === 'queued')
+  const pausable = (d: Download) => d.status === 'downloading' || d.status === 'queued'
+  const canPause = selected.some(pausable)
   const canResume = selected.some((d) => d.status === 'paused' || d.status === 'failed')
   const totalSpeed = all.reduce((n, d) => n + (d.status === 'downloading' ? d.speed : 0), 0)
   const active = all.filter((d) => d.status === 'downloading').length
+  const finished = all.filter((d) => d.status === 'completed').map((d) => d.id)
+
+  const resumeSelected = () => selected.forEach((d) => act(api.resume(d.id)))
+  const pauseSelected = () => selected.forEach((d) => act(api.pause(d.id)))
+  const stopAll = () => all.filter(pausable).forEach((d) => act(api.pause(d.id)))
+  const resumeAll = () => all.filter((d) => d.status === 'paused').forEach((d) => act(api.resume(d.id)))
+  const removeSelected = () => selected.length === 1 ? setDialog({ remove: selected[0].id }) : selected.forEach((d) => act(api.remove(d.id, false)))
+  const waiting = all.some((d) => inQueue(d) && d.status !== 'downloading' && d.status !== 'queued')
+  const queueBusy = all.some((d) => inQueue(d) && pausable(d))
+  const canQueue = selected.some((d) => !inQueue(d) && d.status !== 'completed' && d.status !== 'cancelled')
+  const canUnqueue = selected.some(inQueue)
+  const queueSelected = () => selected.forEach((d) => act(api.queueAdd(d.id)))
+  const unqueueSelected = () => selected.forEach((d) => act(api.queueRemove(d.id)))
+  const toggleTree = () => setShowTree((on) => {
+    try { localStorage.setItem('gdm.categories', on ? 'off' : 'on') } catch { /* only a convenience */ }
+    return !on
+  })
+
+  const one = selected.length === 1 ? selected[0] : null
+  const anyPausable = all.some(pausable)
+  const anyPaused = all.some((d) => d.status === 'paused')
+  const MENUS: MenuDef[] = [
+    { label: t('Tasks'), items: [
+      { label: t('Add link'), run: () => setDialog('add') },
+      { label: t('Add many links'), run: () => setDialog('batch') },
+      null,
+      { label: t('Start queue'), run: () => act(api.queueStart()), disabled: !waiting },
+      { label: t('Stop queue'), run: () => act(api.queueStop()), disabled: !queueBusy },
+      { label: t('Scheduler'), run: () => setDialog('scheduler') },
+      null,
+      { label: t('Settings'), run: () => setDialog({ settings: 'General' }) },
+    ] },
+    { label: t('Downloads'), items: [
+      { label: t('Resume'), run: resumeSelected, disabled: !canResume },
+      { label: t('Pause'), run: pauseSelected, disabled: !canPause },
+      { label: t('Resume all'), run: resumeAll, disabled: !anyPaused },
+      { label: t('Stop all'), run: stopAll, disabled: !anyPausable },
+      null,
+      { label: t('Add to queue'), run: queueSelected, disabled: !canQueue },
+      { label: t('Remove from queue'), run: unqueueSelected, disabled: !canUnqueue },
+      null,
+      { label: t('Details'), run: () => setDialog({ detail: one!.id }), disabled: !one },
+      { label: t('Open file'), run: () => act(api.openFile(one!.id)), disabled: one?.status !== 'completed' },
+      { label: t('Show in folder'), run: () => act(api.openFolder(one!.id)), disabled: !one },
+      { label: t('Copy link'), run: () => navigator.clipboard.writeText(one!.url), disabled: !one },
+      null,
+      { label: t('Remove…'), run: removeSelected, disabled: !selected.length },
+      { label: t('Remove completed'), run: () => setDialog('clear'), disabled: !finished.length },
+    ] },
+    { label: t('View'), items: [{ label: t('Show categories'), run: toggleTree, checked: showTree }] },
+    { label: t('Help'), items: [
+      { label: t('Add GDM to your browser…'), run: () => setDialog('browser') },
+      { label: t('Updates'), run: () => setDialog({ settings: 'Updates' }) },
+    ] },
+  ]
+
+  const node = (n: Node, depth: number) => (
+    <div key={n.id}>
+      <div className="node" style={{ paddingInlineStart: depth * 18 }}>
+        {n.children ? (
+          <button className="twist" aria-expanded={!closed.includes(n.id)} aria-label={t('Show or hide {name}', { name: n.label })}
+            onClick={() => setClosed((c) => (c.includes(n.id) ? c.filter((x) => x !== n.id) : [...c, n.id]))}>
+            {closed.includes(n.id) ? <ChevronRight size={12} className="flip" /> : <ChevronDown size={12} />}
+          </button>
+        ) : <span className="twist" />}
+        <button className="leaf" aria-current={filter === n.id} onClick={() => { setFilter(n.id); setSel([]) }}>
+          <Folder size={14} aria-hidden />
+          <span className="label">{n.label}</span><span className="count">{all.filter(n.test).length}</span>
+        </button>
+      </div>
+      {!closed.includes(n.id) && n.children?.map((c) => node(c, depth + 1))}
+    </div>
+  )
 
   function click(e: React.MouseEvent, id: string) {
     if (e.ctrlKey || e.metaKey) setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
@@ -124,29 +218,30 @@ export function App() {
   const close = () => setDialog(null)
 
   return (
-    <div className="app" onClick={() => setMenu(null)}>
+    <div className={showTree ? 'app' : 'app notree'} onClick={() => setMenu(null)}>
       <header className="toolbar">
-        <img className="brand" src="./logo.png" alt="" width={24} height={24} />
         <h1 className="sr">{t('Genius Download Manager downloads')}</h1>
+        <MenuBar menus={MENUS} />
         <div className="tools" role="toolbar" aria-label={t('Actions')}>
-        <button className="btn primary" onClick={() => setDialog('add')}><Plus size={16} /> {t('Add link')}</button>
-        <span className="sep" />
-        <button className="btn" disabled={!canResume} onClick={() => selected.forEach((d) => act(api.resume(d.id)))}><Play size={16} /> {t('Resume')}</button>
-        <button className="btn" disabled={!canPause} onClick={() => selected.forEach((d) => act(api.pause(d.id)))}><Pause size={16} /> {t('Pause')}</button>
-        <button className="btn" disabled={!selected.length} onClick={() => selected.length === 1 ? setDialog({ remove: selected[0].id }) : selected.forEach((d) => act(api.remove(d.id, false)))}><Trash2 size={16} /> {t('Remove')}</button>
-        <span className="grow" />
-        <button className="btn" onClick={() => setDialog('browser')}><Puzzle size={16} /> {t('Add to browser')}</button>
-        <button className="btn" onClick={() => setDialog('settings')}><Gear size={16} /> {t('Settings')}</button>
+          <button className="tool add" onClick={() => setDialog('add')}><Plus size={26} aria-hidden /> {t('Add link')}</button>
+          <span className="sep" />
+          <button className="tool" disabled={!canResume} onClick={resumeSelected}><Play size={26} aria-hidden /> {t('Resume')}</button>
+          <button className="tool" disabled={!canPause} onClick={pauseSelected}><Pause size={26} aria-hidden /> {t('Pause')}</button>
+          <button className="tool" disabled={!anyPausable} onClick={stopAll}><CircleStop size={26} aria-hidden /> {t('Stop all')}</button>
+          <span className="sep" />
+          <button className="tool" disabled={!selected.length} onClick={removeSelected}><Trash2 size={26} aria-hidden /> {t('Remove')}</button>
+          <button className="tool" disabled={!finished.length} onClick={() => setDialog('clear')}><ListChecks size={26} aria-hidden /> {t('Remove completed')}</button>
+          <span className="sep" />
+          <button className="tool" onClick={() => setDialog('scheduler')}><CalendarClock size={26} aria-hidden /> {t('Scheduler')}</button>
+          <button className="tool" disabled={!waiting} onClick={() => act(api.queueStart())}><ListStart size={26} aria-hidden /> {t('Start queue')}</button>
+          <button className="tool" disabled={!queueBusy} onClick={() => act(api.queueStop())}><ListX size={26} aria-hidden /> {t('Stop queue')}</button>
+          <span className="grow" />
+          <button className="tool" onClick={() => setDialog('browser')}><Puzzle size={26} aria-hidden /> {t('Add to browser')}</button>
+          <button className="tool" onClick={() => setDialog({ settings: 'General' })}><Gear size={26} aria-hidden /> {t('Settings')}</button>
         </div>
       </header>
 
-      <nav className="sidebar" aria-label={t('Filter downloads')}>
-        {FILTERS.map((f) => (
-          <button key={f.id} aria-current={filter === f.id} onClick={() => { setFilter(f.id); setSel([]) }}>
-            {f.label}<span className="count">{counts[f.id] ?? 0}</span>
-          </button>
-        ))}
-      </nav>
+      {showTree && <nav className="sidebar" aria-label={t('Filter downloads')}>{TREE.map((n) => node(n, 0))}</nav>}
 
       <main className="main">
         {upd?.status === 'ready' && (
@@ -163,7 +258,7 @@ export function App() {
         )}
         {list === null ? (
           <table className="skeleton" aria-label={t('Loading downloads')}><tbody>
-            {[0, 1, 2, 3].map((i) => <tr key={i}><td colSpan={6}><i style={{ width: `${70 - i * 10}%` }} /></td></tr>)}
+            {[0, 1, 2, 3].map((i) => <tr key={i}><td colSpan={8}><i style={{ width: `${70 - i * 10}%` }} /></td></tr>)}
           </tbody></table>
         ) : shown.length === 0 ? (
           <div className="empty"><div>
@@ -176,7 +271,7 @@ export function App() {
           <table role="grid" aria-label={t('Downloads')}>
             <thead><tr>
               {COLS.map((c) => (
-                <th key={c.key} style={{ width: c.w }} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+                <th key={c.key} className={c.key === 'updated_at' || c.key === 'created_at' ? 'date' : undefined} style={{ width: c.w }} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
                   <button onClick={() => setSort((s) => ({ key: c.key, dir: s.key === c.key ? (s.dir === 1 ? -1 : 1) : 1 }))}>
                     {c.label}{sort.key === c.key && (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
                   </button>
@@ -190,12 +285,16 @@ export function App() {
                   onDoubleClick={() => setDialog({ detail: d.id })}
                   onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sel.includes(d.id)) setSel([d.id]); setMenu({ x: e.clientX, y: e.clientY, id: d.id }) }}
                   onKeyDown={(e) => key(e, d, i)}>
-                  <td><div className="name" title={d.file_name}><File size={16} aria-hidden /><span dir="auto">{d.file_name}</span></div></td>
+                  <td><div className="name" title={d.file_name}>{((Icon) => <Icon size={16} aria-hidden />)(ICONS[d.category] ?? File)}<span dir="auto">{d.file_name}</span></div></td>
+                  <td>{inQueue(d) && <span role="img" aria-label={t('In the queue')}><Check size={14} aria-hidden /></span>}</td>
                   <td className="num">{bytes(d.size_bytes)}</td>
-                  <td><div className="cell-progress"><Bar d={d} /><small>{d.size_bytes || d.status === 'completed' ? `${percent(d)}%` : ''}</small></div></td>
-                  <td className="muted num">{speed(d.speed)}{eta(d) && ` · ${eta(d)}`}</td>
-                  <td className={d.status === 'failed' ? 'err' : d.status === 'completed' ? 'ok' : d.status === 'paused' ? 'warn' : ''} title={d.error ? translateError(d.error) : undefined}>{statusLabel(d.status)}</td>
-                  <td className="muted">{new Date(d.created_at).toLocaleDateString(locale())}</td>
+                  <td className={d.status === 'failed' ? 'err' : d.status === 'completed' ? 'ok' : d.status === 'paused' ? 'warn' : ''} title={d.error ? translateError(d.error) : undefined}>
+                    {statusLabel(d.status)}{d.size_bytes && d.status !== 'completed' && d.status !== 'cancelled' ? <> · <bdi>{percent(d)}%</bdi></> : null}
+                  </td>
+                  <td className="muted">{eta(d)}</td>
+                  <td className="muted num">{d.status === 'downloading' ? speed(d.speed) : ''}</td>
+                  <td className="muted date">{shortDate(d.updated_at)}</td>
+                  <td className="muted date">{shortDate(d.created_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -222,6 +321,8 @@ export function App() {
             {item(t('Pause'), () => act(api.pause(d.id)), d.status === 'downloading' || d.status === 'queued')}
             {item(t('Resume'), () => act(api.resume(d.id)), d.status === 'paused' || d.status === 'failed')}
             {item(t('Start over'), () => act(api.retry(d.id)), d.status === 'failed' || d.status === 'cancelled' || d.status === 'paused')}
+            {item(t('Add to queue'), () => act(api.queueAdd(d.id)), !inQueue(d) && d.status !== 'completed' && d.status !== 'cancelled')}
+            {item(t('Remove from queue'), () => act(api.queueRemove(d.id)), inQueue(d))}
             {item(t('Copy link'), () => navigator.clipboard.writeText(d.url))}
             <div className="sep" />
             {item(t('Remove…'), () => setDialog({ remove: d.id }))}
@@ -231,7 +332,10 @@ export function App() {
 
       {dialog === 'browser' && <BrowserSetup onClose={() => { close(); api.browserInfo().then(setBInfo) }} />}
       {dialog === 'add' && <AddDialog defaultDir={dir} onClose={close} onAdded={() => api.list().then(apply)} />}
-      {dialog === 'settings' && <SettingsDialog onClose={() => { close(); api.getSettings().then((s) => setDir(s.download_dir)) }} onError={(m) => toast(m, true)} onSetup={() => setDialog('browser')} />}
+      {dialog === 'batch' && <BatchDialog defaultDir={dir} onClose={close} onAdded={() => api.list().then(apply)} />}
+      {dialog === 'scheduler' && <SchedulerDialog onClose={close} onError={(m) => toast(m, true)} />}
+      {dialog === 'clear' && <ConfirmClear ids={finished} onClose={() => { close(); setSel([]) }} />}
+      {typeof dialog === 'object' && dialog && 'settings' in dialog && <SettingsDialog initialTab={dialog.settings} onClose={() => { close(); api.getSettings().then((s) => setDir(s.download_dir)) }} onError={(m) => toast(m, true)} onSetup={() => setDialog('browser')} />}
       {detail && <DetailDialog d={detail} onClose={close} />}
       {removing && <ConfirmRemove d={removing} onClose={() => { close(); setSel([]) }} />}
 
